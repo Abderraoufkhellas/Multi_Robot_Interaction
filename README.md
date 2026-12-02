@@ -2,6 +2,8 @@
 
 A lightweight Python kinematic simulator for multi-robot trajectory planning, designed to mirror ROS 2 architecture for easy deployment to physical hardware.
 
+Navigation uses a global A* grid planner to compute a static-obstacle-aware waypoint path, then passes that path to the configured local MPC or ORCA planner at each simulation step. Global paths are reused until a robot's target changes. The default room is 6 m by 6 m with a 0.1 m grid; both values can be overridden in the scenario's `simulation` configuration.
+
 ## Quickstart
 
 1. **System Dependencies (Linux/Ubuntu):**

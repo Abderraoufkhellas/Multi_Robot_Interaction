@@ -5,7 +5,7 @@
   },
   "obstacles": [
     {
-      "x": 0.0,
+      "x": 0.5,
       "y": 0.0,
       "radius": 0.1
     }
@@ -25,7 +25,7 @@
         "y": 0.0
       },
       "navigation": {
-        "global": "GoToGoalPlanner",
+        "global": "AStarPlanner",
         "local": "MpcPlanner"
       }
     },
@@ -43,7 +43,7 @@
         "y": -1.732
       },
       "navigation": {
-        "global": "GoToGoalPlanner",
+        "global": "AStarPlanner",
         "local": "MpcPlanner"
       }
     },
@@ -61,7 +61,7 @@
         "y": 1.732
       },
       "navigation": {
-        "global": "GoToGoalPlanner",
+        "global": "AStarPlanner",
         "local": "MpcPlanner"
       }
     }

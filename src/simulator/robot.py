@@ -1,6 +1,9 @@
 import math
 from abc import ABC, abstractmethod
+from typing import List, Optional, Tuple
+
 from src.simulator.state import Odometry, Twist
+
 
 class Robot(ABC):
     def __init__(self, robot_id: int, radius: float):
@@ -11,6 +14,8 @@ class Robot(ABC):
         # Internal navigation stack
         self.global_planner = None
         self.local_planner = None
+        self._global_path_target: Optional[Tuple[float, float]] = None
+        self._global_path: List[Tuple[float, float]] = []
         self.cmd = Twist(0.0, 0.0)
 
     def set_planners(self, global_planner, local_planner):
@@ -45,14 +50,16 @@ class DifferentialRobot(Robot):
         if not self.global_planner or not self.local_planner:
             return
 
-        pref_vx, pref_vy = self.global_planner.compute_preferred_velocity(
-            self.state, target_x, target_y
-        )
-        
-        self.cmd = self.local_planner.compute_safe_velocity(
-            self.state, pref_vx, pref_vy, dynamic_neighbors, static_points,
-            goal=(target_x, target_y)
+        target = (target_x, target_y)
+        if target != self._global_path_target:
+            self._global_path = self.global_planner.plan(
+                (self.state.x, self.state.y), target
             )
+            self._global_path_target = target
+
+        self.cmd = self.local_planner.compute_safe_velocity(
+            self.state, self._global_path, dynamic_neighbors, static_points
+        )
 
     def step(self, dt: float):
         # 1. Inverse Kinematics: Convert Twist to ideal wheel surface speeds

@@ -27,7 +27,7 @@
         "y": 0
       },
       "navigation": {
-        "global": "GoToGoalPlanner",
+        "global": "AStarPlanner",
         "local": "MpcPlanner"
       }
     }
