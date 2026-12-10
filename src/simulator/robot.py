@@ -15,7 +15,7 @@ class Robot(ABC):
         self.global_planner = None
         self.local_planner = None
         self._global_path_target: Optional[Tuple[float, float]] = None
-        self._global_path: List[Tuple[float, float]] = []
+        self.global_path: List[Tuple[float, float]] = []
         self.cmd = Twist(0.0, 0.0)
 
     def set_planners(self, global_planner, local_planner):
@@ -52,13 +52,13 @@ class DifferentialRobot(Robot):
 
         target = (target_x, target_y)
         if target != self._global_path_target:
-            self._global_path = self.global_planner.plan(
+            self.global_path = self.global_planner.plan(
                 (self.state.x, self.state.y), target
             )
             self._global_path_target = target
 
         self.cmd = self.local_planner.compute_safe_velocity(
-            self.state, self._global_path, dynamic_neighbors, static_points
+            self.state, self.global_path, dynamic_neighbors, static_points
         )
 
     def step(self, dt: float):

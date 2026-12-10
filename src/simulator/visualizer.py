@@ -9,10 +9,13 @@ class Visualizer:
     """
     Renders the 2D simulation state.
     """
-    def __init__(self, world: World, bounds: float = 5.0):
+    def __init__(self, world: World, bounds: float = 5.0, enabled: bool = True):
         self.world = world
         self.bounds = bounds
         self.running = True
+        self.enabled = enabled
+        if not enabled:
+            return
 
         # plt.ion() turns on interactive mode
         plt.ion()
@@ -32,6 +35,9 @@ class Visualizer:
 
     def render(self, targets: dict = None):
         """Clears the previous frame and redraws the current state of the world."""
+        if not self.enabled:
+            return
+
         # Don't draw on a closed figure (plt.draw() would spawn a new window)
         if not self.running or not plt.fignum_exists(self.fig.number):
             self.running = False
@@ -71,6 +77,11 @@ class Visualizer:
 
             self.ax.text(robot.state.x, robot.state.y + robot.radius + 0.1,
                          f"R{robot.id}", ha='center', fontsize=9)
+
+            # A* path (dashed) and MPC predicted path (solid)
+            path_color = f"C{robot.id}"
+            self.ax.plot(*zip(*robot.global_path), '--', color=path_color, alpha=0.5)
+            self.ax.plot(*robot.local_planner.predicted_path, color=path_color, linewidth=2)
 
         # draw_idle() only touches this figure; pause() lets the GUI render
         # and process events (including the window close button)

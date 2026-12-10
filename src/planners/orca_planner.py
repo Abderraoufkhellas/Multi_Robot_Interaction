@@ -18,12 +18,12 @@ class OrcaPlanner(BasePlanner):
         super().__init__(robot_id)
         self.dt = dt
         self.max_speed = 1.0
-        self.radius = 0.17
-        self.k_w = 3.0   # gain turning the heading error into an angular velocity
+        self.radius = 0.2
+        self.k_w = 4.0   # gain turning the heading error into an angular velocity
 
     def add_agent(self, sim, state: Odometry):
         velocity = (state.v * math.cos(state.theta), state.v * math.sin(state.theta))
-        sim.addAgent((state.x, state.y), neighborDist=4.0, maxNeighbors=10, timeHorizon=3.0,
+        sim.addAgent((state.x, state.y), neighborDist=5.0, maxNeighbors=10, timeHorizon=5.0,
                      timeHorizonObst=2.0, radius=self.radius, maxSpeed=self.max_speed,
                      velocity=velocity)
 

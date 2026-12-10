@@ -1,131 +1,165 @@
-import math
-from typing import List, Tuple
-
 import casadi as ca
 import numpy as np
+from typing import List, Tuple
+import math
 
 from src.planners.base_planner import BasePlanner
-from src.prediction.neighbor_predictor import NeighborPredictor
 from src.simulator.state import Odometry, Twist
-
-Point = Tuple[float, float]
-
+from src.prediction.neighbor_predictor import NeighborPredictor
 
 class MpcPlanner(BasePlanner):
-    """Local planner (controller): follows the global path while avoiding other robots
-    and the closest static obstacle, by solving a small optimisation problem every step.
-    """
-
-    def __init__(self, robot_id: int, dt: float = 0.1):
+    def __init__(self, robot_id: int, dt: float = 0.1):# change later
         super().__init__(robot_id)
-        self.N = 10        # horizon: number of predicted steps
-        self.dt = 0.2      # time between predicted steps (not the simulation dt)
-
-        self.v_max = 0.6   # m/s, no driving backwards
-        self.w_max = 1.2   # rad/s
-        self.robot_radius = 0.17
-        self.d_safe_robots = 2 * self.robot_radius + 0.1   # centre-to-centre distance to other robots
-        self.d_safe_static = self.robot_radius + 0.1       # distance to an obstacle surface point
-        self.max_robots = 3          # how many neighbours the problem has room for
-
-        self.Q_xy = 5.0              # weight: reach the lookahead point
-        self.R = 0.1                 # weight: small v and w
-        self.S = 0.1                 # weight: smooth changes of v and w
-        self.slack_weight = 1.0e6    # weight: penalty for getting too close to a robot
-
+        
+        self.N = 30         
+        self.dt = 0.2             
+        
         self.predictor = NeighborPredictor(self.N, self.dt)
-        self.u_prev = np.zeros((2, self.N))   # last solution, used as the next starting guess
-        self.build_problem()
+        
+        self.v_max = 0.6            
+        self.v_min = 0       
+        self.w_max = 1.2            
+        self.w_min = -1.2           
+        self.robot_radius = 0.17    
+        
+        self.d_safe_dyn = (self.robot_radius)*2 + 0.1
+        
+        self.max_static_obs = 0
+        self.max_dyn_obs = 3      
+        
+        self.Q_xy = 5.0            
+        self.Q_theta = 0.1         
+        self.R_v = 0.1              
+        self.R_w = 0.1              
+        self.S_v = 0.1              
+        self.S_w = 0.1
+        
+        self.slack_weight = 1.0e6
+        
+        self.u_prev = np.zeros((2, self.N))
+        self._setup_casadi_opti()
 
-    def build_problem(self):
-        opti = ca.Opti()
-        N, dt = self.N, self.dt
-
-        # Decision variables
-        self.X = opti.variable(3, N + 1)                 # predicted states [x, y, theta]
-        self.U = opti.variable(2, N)                     # commands [v, w]
-        self.Slack = opti.variable(self.max_robots, N)   # how much each robot constraint is violated
-
-        # Parameters: values given at every call
-        self.P_start = opti.parameter(3)                       # current pose
-        self.P_ref = opti.parameter(2)                         # lookahead point to reach
-        self.P_robots = opti.parameter(2 * self.max_robots, N)  # predicted neighbour positions
-        self.P_static = opti.parameter(2)                      # closest obstacle surface point
-
-        opti.subject_to(self.X[:, 0] == self.P_start)
-
+    def _setup_casadi_opti(self):
+        self.opti = ca.Opti()
+        
+        self.X = self.opti.variable(3, self.N + 1)  
+        self.U = self.opti.variable(2, self.N)
+        # One slack per dynamic obstacle and horizon step. Static obstacles stay hard.
+        self.Slack = self.opti.variable(self.max_dyn_obs, self.N)
+        
+        self.P_start = self.opti.parameter(3)       
+        self.P_ref = self.opti.parameter(2)         
+        
+        self.P_obs_dyn = self.opti.parameter(2 * self.max_dyn_obs, self.N) 
+        self.P_obs_static = self.opti.parameter(3, self.max_static_obs) 
+        
+        self.opti.subject_to(self.X[:, 0] == self.P_start)
+        
         cost = 0
-        for k in range(N):
-            x, y, theta = self.X[0, k], self.X[1, k], self.X[2, k]
-            v, w = self.U[0, k], self.U[1, k]
+        
+        for k in range(self.N):
+            x_next = self.X[0, k] + self.U[0, k] * ca.cos(self.X[2, k]) * self.dt
+            y_next = self.X[1, k] + self.U[0, k] * ca.sin(self.X[2, k]) * self.dt
+            theta_next = self.X[2, k] + self.U[1, k] * self.dt
+            
+            self.opti.subject_to(self.X[0, k+1] == x_next)
+            self.opti.subject_to(self.X[1, k+1] == y_next)
+            self.opti.subject_to(self.X[2, k+1] == theta_next)
+            
+            self.opti.subject_to(self.opti.bounded(self.v_min, self.U[0, k], self.v_max))
+            self.opti.subject_to(self.opti.bounded(self.w_min, self.U[1, k], self.w_max))
+            
+            for i in range(self.max_dyn_obs):
+                obs_x = self.P_obs_dyn[2 * i, k]      
+                obs_y = self.P_obs_dyn[2 * i + 1, k]  
+                
+                dist_sq_dyn = (self.X[0, k+1] - obs_x)**2 + (self.X[1, k+1] - obs_y)**2
+                self.opti.subject_to(self.Slack[i, k] >= 0)
+                self.opti.subject_to(dist_sq_dyn + self.Slack[i, k] >= self.d_safe_dyn**2)
+                cost += self.slack_weight * (self.Slack[i, k]**2)
+            
+            for i in range(self.max_static_obs):
+                dist_sq_static = (self.X[0, k+1] - self.P_obs_static[0, i])**2 + (self.X[1, k+1] - self.P_obs_static[1, i])**2
+                safe_dist = self.P_obs_static[2, i] + self.robot_radius + 0.1
+                self.opti.subject_to(dist_sq_static >= safe_dist**2)
+            
+            cost += self.Q_xy * ((self.X[0, k+1] - self.P_ref[0])**2 + (self.X[1, k+1] - self.P_ref[1])**2)
+            cost += self.R_v * (self.U[0, k]**2) + self.R_w * (self.U[1, k]**2)
+            
+            if k < self.N - 1:
+                cost += self.S_v * ((self.U[0, k+1] - self.U[0, k])**2)
+                cost += self.S_w * ((self.U[1, k+1] - self.U[1, k])**2)
+                
+        self.opti.minimize(cost)
+        
+        p_opts = {"expand": True}
+        s_opts = {"max_iter": 500, "print_level": 0, "acceptable_tol": 1e-2, "acceptable_obj_change_tol": 1e-3}
+        self.opti.solver("ipopt", p_opts, s_opts)
 
-            # Unicycle model (differential drive robot)
-            opti.subject_to(self.X[0, k + 1] == x + v * ca.cos(theta) * dt)
-            opti.subject_to(self.X[1, k + 1] == y + v * ca.sin(theta) * dt)
-            opti.subject_to(self.X[2, k + 1] == theta + w * dt)
+    def compute_safe_velocity(
+        self,
+        current_state: Odometry,
+        global_path: List[Tuple[float, float]],
+        neighbors: List[Odometry],
+        static_obstacles: list,
+    ) -> Twist:
+        self.predicted_path = [[], []]   # cleared so a failed solve never shows an old path
 
-            opti.subject_to(opti.bounded(0, v, self.v_max))
-            opti.subject_to(opti.bounded(-self.w_max, w, self.w_max))
+        carrot_x, carrot_y = self.get_lookahead_point(
+            current_state, global_path, lookahead_distance=0.8
+        )
+        final_x, final_y = global_path[-1]
+        if math.hypot(final_x - current_state.x, final_y - current_state.y) < 0.1:
+            return Twist(0.0, 0.0)
 
-            x_next, y_next = self.X[0, k + 1], self.X[1, k + 1]
-
-            # Other robots: soft constraint, the slack lets the solver violate it at a high cost
-            for i in range(self.max_robots):
-                rx, ry = self.P_robots[2 * i, k], self.P_robots[2 * i + 1, k]
-                dist_sq = (x_next - rx) ** 2 + (y_next - ry) ** 2
-                opti.subject_to(self.Slack[i, k] >= 0)
-                opti.subject_to(dist_sq + self.Slack[i, k] >= self.d_safe_robots ** 2)
-                cost += self.slack_weight * self.Slack[i, k] ** 2
-
-            # Static obstacle: hard constraint
-            dist_sq = (x_next - self.P_static[0]) ** 2 + (y_next - self.P_static[1]) ** 2
-            opti.subject_to(dist_sq >= self.d_safe_static ** 2)
-
-            cost += self.Q_xy * ((x_next - self.P_ref[0]) ** 2 + (y_next - self.P_ref[1]) ** 2)
-            cost += self.R * (v ** 2 + w ** 2)
-            if k < N - 1:
-                cost += self.S * ((self.U[0, k + 1] - v) ** 2 + (self.U[1, k + 1] - w) ** 2)
-
-        opti.minimize(cost)
-        opti.solver("ipopt", {"expand": True},
-                    {"max_iter": 500, "print_level": 0, "acceptable_tol": 1e-2,
-                     "acceptable_obj_change_tol": 1e-3})
-        self.opti = opti
-
-    def compute_safe_velocity(self, current_state: Odometry, global_path: List[Point],
-                              neighbors: List[Odometry], static_points: List[Point]) -> Twist:
-        goal = global_path[-1]
-        if math.hypot(goal[0] - current_state.x, goal[1] - current_state.y) < 0.1:
-            return Twist(0.0, 0.0)   # arrived
-
-        target = self.get_lookahead_point(current_state, global_path, lookahead_distance=0.8)
         self.opti.set_value(self.P_start, [current_state.x, current_state.y, current_state.theta])
-        self.opti.set_value(self.P_ref, target)
-
-        # Predicted neighbour paths; unused slots are put far away so they have no effect
-        robots = np.full((2 * self.max_robots, self.N), 9999.0)
-        for i, prediction in enumerate(self.predictor.predict_trajectory(neighbors)[:self.max_robots]):
-            robots[2 * i:2 * i + 2, :] = prediction.expected_path
-        self.opti.set_value(self.P_robots, robots)
-
-        # Only the first lidar point is used (the closest obstacle surface point)
-        static = static_points[0] if static_points else (9999.0, 9999.0)
-        self.opti.set_value(self.P_static, static)
-
+        self.opti.set_value(self.P_ref, [carrot_x, carrot_y])
+        
+        predicted_neighbors = self.predictor.predict_trajectory(neighbors)
+        dyn_matrix = np.full((2 * self.max_dyn_obs, self.N), 9999.0)
+        num_dyn_to_process = min(len(predicted_neighbors), self.max_dyn_obs)
+        
+        for i in range(num_dyn_to_process):
+            dyn_matrix[2*i : 2*i+2, :] = predicted_neighbors[i].expected_path
+            
+        self.opti.set_value(self.P_obs_dyn, dyn_matrix)
+            
+        static_matrix = np.full((3, self.max_static_obs), 9999.0)
+        num_static_to_process = min(len(static_obstacles), self.max_static_obs)
+        
+        for i in range(num_static_to_process):
+            obs = static_obstacles[i]
+            # Handle both CircularObstacle objects and raw tuples/dicts
+            if hasattr(obs, 'x'):
+                static_matrix[0, i] = obs.x
+                static_matrix[1, i] = obs.y
+                static_matrix[2, i] = getattr(obs, 'radius', 0.2)
+            else:
+                # Assumes tuple/list format like (x, y) or (x, y, radius)
+                static_matrix[0, i] = obs[0]
+                static_matrix[1, i] = obs[1]
+                static_matrix[2, i] = obs[2] if len(obs) > 2 else 0.2
+            
+        self.opti.set_value(self.P_obs_static, static_matrix)
         # Starting guess: last solution for the commands, current pose for the states
-        # (without it the solver starts all states at (0, 0), which can be inside an obstacle)
+        # (without it the solver starts all states at (0, 0))
         self.opti.set_initial(self.U, self.u_prev)
         self.opti.set_initial(self.X, np.tile([[current_state.x], [current_state.y], [current_state.theta]],
                                               (1, self.N + 1)))
         self.opti.set_initial(self.Slack, 0.0)
-
+        
         try:
-            u = self.opti.solve().value(self.U)
-        except RuntimeError:
-            print(f"[MPC {self.robot_id}] solve failed: {self.opti.debug.return_status()}")
-            return Twist(self.u_prev[0, 0], self.u_prev[1, 0])   # keep the previous plan
-
-        # Shift the solution by one step to use it as the next starting guess
-        self.u_prev[:, :-1] = u[:, 1:]
-        self.u_prev[:, -1] = u[:, -1]
-        return Twist(u[0, 0], u[1, 0])
+            sol = self.opti.solve()
+            u_opt = sol.value(self.U)
+            self.predicted_path = sol.value(self.X)[:2]   # x and y rows
+            
+            self.u_prev[:, :-1] = u_opt[:, 1:]
+            self.u_prev[:, -1] = u_opt[:, -1]
+            
+            return Twist(linear_x=float(u_opt[0, 0]), angular_z=float(u_opt[1, 0]))
+            
+        except Exception as e:
+            print(f"[MPC {self.robot_id}] solve failed: {e}")
+            print("status:", self.opti.debug.return_status())
+            # fa    llback: use the last iterate, or the shifted previous plan
+            return Twist(float(self.u_prev[0, 0]), float(self.u_prev[1, 0]))

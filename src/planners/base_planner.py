@@ -11,6 +11,7 @@ class BasePlanner(ABC):
     """
     def __init__(self, robot_id: int):
         self.robot_id = robot_id
+        self.predicted_path = [[], []]   # predicted [xs, ys], only filled by planners that predict
 
     def compute_safe_velocity(
         self,

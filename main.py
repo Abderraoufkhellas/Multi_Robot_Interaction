@@ -4,11 +4,13 @@ from src.simulator.visualizer import Visualizer
 from src.utils.logger import MetricsLogger
 from src.utils.config_parser import setup_simulation
 
+SHOW_VISUAL = True   # False = run without the window (much faster)
+
 def main():
     scenario_file = "configs/scenario_02_three_mpc_cross.json"
     world, targets, sim_config = setup_simulation(scenario_file)
 
-    visualizer = Visualizer(world, bounds=3.0)
+    visualizer = Visualizer(world, bounds=3.0, enabled=SHOW_VISUAL)
     logger = MetricsLogger()
 
 
@@ -29,7 +31,6 @@ def main():
         interrupted = True
         print("Simulation interrupted.")
 
- 
 
     finished = world.time >= sim_config["max_time"]
     print("Simulation finished." if finished else "Simulation stopped early.")
