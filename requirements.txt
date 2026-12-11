@@ -1,6 +1,8 @@
 numpy>=1.24.0
 matplotlib>=3.7.0
 pathfinding>=1.0.0
+casadi>=3.6.0
 Cython>=3.0.0
-# Compiled C++ RVO2 wrapper (requires cmake, build-essential, and python3-dev)
-Python-RVO2 @ git+https://github.com/sybrenstuvel/Python-RVO2.git
+# C++ RVO2 wrapper used by ORCA. Needs cmake, build-essential and python3-dev,
+# and must be installed with --no-build-isolation (see README).
+pyrvo2 @ git+https://github.com/sybrenstuvel/Python-RVO2.git
