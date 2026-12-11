@@ -1,10 +1,41 @@
 {
   "simulation": {
     "dt": 0.04,
-    "max_time": 30.0
+    "max_time": 30.0,
+    "grid_resolution": 0.05
   },
   "obstacles": [
-    
+    {
+      
+      "y": 0.0,
+      "x": 0.0,
+      "radius": 0.1
+    },
+    {
+      
+      "y": 0.0,
+      "x": 1.0,
+      "radius": 0.1
+    },
+    {
+      
+      "y": 0.0,
+      "x": -1.0,
+      "radius": 0.1
+    },
+    {
+      
+      "y": 1.0,
+      "x": -1.0,
+      "radius": 0.1
+    },
+
+    {
+      
+      "y": 1.0,
+      "x": 1.0,
+      "radius": 0.1
+    }
     
   ],
   "robots": [
@@ -70,7 +101,7 @@
       "start": {
         "x": 1.0,
         "y": 1.732,
-        "theta": 1.0472
+        "theta": -1.0472
       },
       "target": {
         "x": -1.0,
@@ -78,7 +109,7 @@
       },
       "navigation": {
         "global": "AStarPlanner",
-        "local": "MpcPlanner"
+        "local": "OrcaPlanner"
       }
     }
     
